@@ -359,3 +359,161 @@ vif_df["VIF"] = [
 print("\nMULTICOLLINEARITY DIAGNOSTIC:")
 
 print(vif_df[vif_df["Variable"] != "const"])
+
+# ROBUSTNESS TEST 1: EXACT TIMESTAMP MATCHING
+
+exact_df = df.copy()
+
+# Verify that timestamps are unique
+assert exact_df["timestamp"].is_unique
+
+# Calculate the exact target timestamp
+exact_df["target_timestamp"] = (
+    exact_df["timestamp"] + pd.Timedelta(minutes=15)
+)
+
+# Create a timestamp-to-price lookup
+price_lookup = exact_df.set_index("timestamp")["close"]
+
+# Find the closing price exactly 15 minutes later
+exact_df["exact_future_close"] = (
+    exact_df["target_timestamp"].map(price_lookup)
+)
+
+# Prevent matching across trading days
+exact_df.loc[
+    exact_df["target_timestamp"].dt.date != exact_df["date"],
+    "exact_future_close"
+] = float("nan")
+
+# Calculate exact future absolute returns
+exact_df["exact_future_abs_return"] = (
+    exact_df["exact_future_close"] / exact_df["close"] - 1
+).abs()
+
+print("\nEXACT TIMESTAMP MATCHING:")
+
+print("Original valid observations:",
+      len(clean_df))
+
+print("Exact matching observations:",
+      exact_df["exact_future_abs_return"].notna().sum())
+
+print("Additional observations recovered:",
+      exact_df["exact_future_abs_return"].notna().sum()
+      - len(clean_df))
+# ROBUSTNESS TEST 1: EXACT MATCHING REGRESSION
+
+exact_research_df = exact_df.dropna(
+    subset=[
+        "abnormal_volume",
+        "trailing_volatility",
+        "exact_future_abs_return"
+    ]
+).copy()
+
+# Select morning and midday periods
+
+exact_morning = exact_research_df[
+    (exact_research_df["time"] >= "09:30") &
+    (exact_research_df["time"] < "10:30")
+].copy()
+
+exact_midday = exact_research_df[
+    (exact_research_df["time"] >= "12:00") &
+    (exact_research_df["time"] < "13:00")
+].copy()
+
+exact_morning["morning"] = 1
+exact_midday["morning"] = 0
+
+exact_regression_df = pd.concat(
+    [exact_morning, exact_midday],
+    ignore_index=True
+).sort_values("timestamp")
+
+exact_regression_df["volume_morning"] = (
+    exact_regression_df["abnormal_volume"] *
+    exact_regression_df["morning"]
+)
+
+# Run regression
+
+predictors = [
+    "abnormal_volume",
+    "morning",
+    "volume_morning",
+    "trailing_volatility"
+]
+
+X_exact = sm.add_constant(
+    exact_regression_df[predictors]
+)
+
+y_exact = exact_regression_df["exact_future_abs_return"]
+
+exact_model = sm.OLS(y_exact, X_exact).fit(
+    cov_type="cluster",
+    cov_kwds={"groups": exact_regression_df["date"]},
+    use_t=True
+)
+# ROBUSTNESS TEST 2: NONOVERLAPPING RETURNS
+
+nonoverlap_df = exact_regression_df[
+    exact_regression_df["timestamp"].dt.minute % 15 == 0
+].copy()
+
+# Run the same regression on nonoverlapping returns
+
+X_nonoverlap = sm.add_constant(
+    nonoverlap_df[predictors]
+)
+
+y_nonoverlap = nonoverlap_df["exact_future_abs_return"]
+
+nonoverlap_model = sm.OLS(
+    y_nonoverlap, X_nonoverlap
+).fit(
+    cov_type="cluster",
+    cov_kwds={"groups": nonoverlap_df["date"]},
+    use_t=True
+)
+# FINAL ROBUSTNESS COMPARISON
+
+results = []
+
+for name, fitted_model in [
+    ("Original", model),
+    ("Exact Matching", exact_model),
+    ("Nonoverlapping", nonoverlap_model)
+]:
+
+    ci = fitted_model.conf_int().loc["volume_morning"]
+
+    results.append({
+        "Model": name,
+        "Observations": int(fitted_model.nobs),
+        "Midday Slope":
+            fitted_model.params["abnormal_volume"],
+        "Morning Slope":
+            fitted_model.params["abnormal_volume"] +
+            fitted_model.params["volume_morning"],
+        "Interaction":
+            fitted_model.params["volume_morning"],
+        "P-value":
+            fitted_model.pvalues["volume_morning"],
+        "CI Lower": ci.iloc[0],
+        "CI Upper": ci.iloc[1],
+        "R-squared": fitted_model.rsquared
+    })
+
+robustness_results = pd.DataFrame(results)
+
+print("\nFINAL ROBUSTNESS COMPARISON:")
+print(robustness_results.to_string(index=False))
+
+print("\nNONOVERLAPPING SAMPLE:")
+print(nonoverlap_df["morning"].value_counts())
+
+print("\nNONOVERLAPPING TRADING DAYS:")
+print(nonoverlap_df["date"].nunique())
