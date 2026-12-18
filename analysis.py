@@ -206,3 +206,156 @@ print("Nominal p-value:", midday_p)
 
 print("\nCORRELATION DIFFERENCE:")
 print(corr_difference)
+# REGRESSION DATASET PREPARATION
+
+# Create morning indicator
+morning_df["morning"] = 1
+midday_df["morning"] = 0
+
+# Combine morning and midday observations
+regression_df = pd.concat(
+    [morning_df, midday_df],
+    ignore_index=True
+)
+
+# Sort chronologically
+regression_df = regression_df.sort_values("timestamp")
+
+# Create interaction term
+regression_df["volume_morning"] = (
+    regression_df["abnormal_volume"] *
+    regression_df["morning"]
+)
+
+# Display regression dataset
+print("\nREGRESSION DATASET:")
+
+print(regression_df[
+    [
+        "timestamp",
+        "abnormal_volume",
+        "morning",
+        "volume_morning",
+        "trailing_volatility",
+        "future_abs_return"
+    ]
+].head(10))
+
+print("\nREGRESSION OBSERVATIONS:")
+print(len(regression_df))
+
+print("\nMORNING INDICATOR COUNTS:")
+print(regression_df["morning"].value_counts())
+
+print("\nINTERACTION TERM VERIFICATION:")
+
+print(regression_df.groupby("morning")[
+    "volume_morning"
+].describe())
+
+assert (
+    regression_df["volume_morning"] ==
+    regression_df["abnormal_volume"] *
+    regression_df["morning"]
+).all()
+
+# MULTIPLE LINEAR REGRESSION
+
+import statsmodels.api as sm
+
+# Independent variables
+X = regression_df[
+    [
+        "abnormal_volume",
+        "morning",
+        "volume_morning",
+        "trailing_volatility"
+    ]
+]
+
+# Dependent variable
+y = regression_df["future_abs_return"]
+
+# Add intercept
+X = sm.add_constant(X)
+
+# Fit regression with day-clustered standard errors
+model = sm.OLS(y, X).fit(
+    cov_type="cluster",
+    cov_kwds={"groups": regression_df["date"]},
+    use_t=True
+)
+
+print("\nMULTIPLE LINEAR REGRESSION RESULTS:")
+print(model.summary())
+
+# Calculate separate volume slopes
+midday_slope = model.params["abnormal_volume"]
+
+morning_slope = (
+    model.params["abnormal_volume"] +
+    model.params["volume_morning"]
+)
+
+print("\nVOLUME SLOPE COMPARISON:")
+print("Midday slope:", midday_slope)
+print("Morning slope:", morning_slope)
+print("Slope difference:", morning_slope - midday_slope)
+
+print("\nNUMBER OF TRADING DAYS:")
+print(regression_df["date"].nunique())
+# MORNING SLOPE HYPOTHESIS TEST
+
+morning_test = model.t_test(
+    "abnormal_volume + volume_morning = 0"
+)
+
+print("\nMORNING SLOPE HYPOTHESIS TEST:")
+print(morning_test)
+# CONDITION NUMBER DIAGNOSTIC
+
+X_scaled = X.drop(columns=["const"]).copy()
+
+X_scaled = (
+    X_scaled - X_scaled.mean()
+) / X_scaled.std()
+
+X_scaled = sm.add_constant(X_scaled)
+
+scaled_model = sm.OLS(y, X_scaled).fit(
+    cov_type="cluster",
+    cov_kwds={"groups": regression_df["date"]},
+    use_t=True
+)
+
+print("\nCONDITION NUMBER DIAGNOSTIC:")
+
+print("Original condition number:",
+      model.condition_number)
+
+print("Standardized condition number:",
+      scaled_model.condition_number)
+
+print("Original R-squared:",
+      model.rsquared)
+
+print("Standardized R-squared:",
+      scaled_model.rsquared)
+# MULTICOLLINEARITY DIAGNOSTIC
+
+from statsmodels.stats.outliers_influence import (
+    variance_inflation_factor
+)
+
+vif_df = pd.DataFrame()
+
+vif_df["Variable"] = X.columns
+
+vif_df["VIF"] = [
+    variance_inflation_factor(X.values, i)
+    for i in range(X.shape[1])
+]
+
+print("\nMULTICOLLINEARITY DIAGNOSTIC:")
+
+print(vif_df[vif_df["Variable"] != "const"])
