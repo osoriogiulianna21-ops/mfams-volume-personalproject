@@ -517,3 +517,91 @@ print(nonoverlap_df["morning"].value_counts())
 
 print("\nNONOVERLAPPING TRADING DAYS:")
 print(nonoverlap_df["date"].nunique())
+# FINAL RESEARCH VISUALIZATIONS
+
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+Path("figures").mkdir(exist_ok=True)
+
+# FIGURE 1: DISTRIBUTION OF PRICE MOVEMENTS
+
+fig, ax = plt.subplots(figsize=(8, 6))
+
+ax.boxplot([
+    morning_df["future_abs_return"] * 100,
+    midday_df["future_abs_return"] * 100
+])
+
+ax.set_xticks([1, 2])
+ax.set_xticklabels(["Morning", "Midday"])
+ax.set_ylabel("Absolute 15-minute return (%)")
+ax.set_title("SPY Price Movements by Trading Period")
+ax.grid(axis="y", alpha=0.2)
+
+fig.tight_layout()
+fig.savefig("figures/return_distribution.png", dpi=300)
+plt.close(fig)
+
+
+# FIGURE 2: ABNORMAL VOLUME AND FUTURE RETURNS
+
+fig, ax = plt.subplots(figsize=(9, 6))
+
+ax.scatter(
+    morning_df["abnormal_volume"],
+    morning_df["future_abs_return"] * 100,
+    alpha=0.35,
+    s=15,
+    label="Morning"
+)
+
+ax.scatter(
+    midday_df["abnormal_volume"],
+    midday_df["future_abs_return"] * 100,
+    alpha=0.35,
+    s=15,
+    label="Midday"
+)
+
+ax.set_xlabel("Abnormal volume (multiple of typical volume)")
+ax.set_ylabel("Absolute 15-minute return (%)")
+ax.set_title("Abnormal Volume and Subsequent Price Movements")
+ax.legend()
+ax.grid(alpha=0.2)
+
+fig.tight_layout()
+fig.savefig("figures/volume_returns.png", dpi=300)
+plt.close(fig)
+
+
+# FIGURE 3: ROBUSTNESS COEFFICIENT COMPARISON
+
+fig, ax = plt.subplots(figsize=(9, 5))
+
+coefficients = robustness_results["Interaction"] * 100
+lower = robustness_results["CI Lower"] * 100
+upper = robustness_results["CI Upper"] * 100
+
+ax.errorbar(
+    coefficients,
+    robustness_results["Model"],
+    xerr=[
+        coefficients - lower,
+        upper - coefficients
+    ],
+    fmt="o",
+    capsize=5
+)
+
+ax.axvline(0, linestyle="--", alpha=0.6)
+ax.set_xlabel("Interaction coefficient (percentage points)")
+ax.set_title("Robustness of the Morning Volume Effect")
+ax.invert_yaxis()
+ax.grid(axis="x", alpha=0.2)
+
+fig.tight_layout()
+fig.savefig("figures/robustness_comparison.png", dpi=300)
+plt.close(fig)
+
+print("\nALL THREE FIGURES SUCCESSFULLY SAVED.")
